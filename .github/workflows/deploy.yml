@@ -1,0 +1,56 @@
+name: Build and deploy to GCP Cloud Run
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  PROJECT_ID: cs553-cs4-516108
+  REGION: us-central1
+  SERVICE: music-to-art
+  DOCKERHUB_IMAGE: sdhanwate/music-to-art
+  AR_PROXY: us-central1-docker.pkg.dev/cs553-cs4-516108/dockerhub
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.DOCKERHUB_IMAGE }}:${{ github.sha }}
+            ${{ env.DOCKERHUB_IMAGE }}:latest
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Deploy to Cloud Run
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          service: ${{ env.SERVICE }}
+          region: ${{ env.REGION }}
+          project_id: ${{ env.PROJECT_ID }}
+          image: ${{ env.AR_PROXY }}/${{ env.DOCKERHUB_IMAGE }}:${{ github.sha }}
+          env_vars: PRODUCT_MODE=api
+          flags: >-
+            --port=7860 --cpu=4 --memory=8Gi --min-instances=0
+            --max-instances=1 --timeout=600 --cpu-boost
+            --allow-unauthenticated
+
+      - name: Show service URL
+        run: gcloud run services describe ${{ env.SERVICE }} --region ${{ env.REGION }} --project ${{ env.PROJECT_ID }} --format='value(status.url)'
